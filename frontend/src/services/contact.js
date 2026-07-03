@@ -44,8 +44,8 @@ export const contactService = {
     return apiClient.delete(`/contacts/${id}`)
   },
 
-  search(query, params = {}) {
-    return apiClient.get('/contacts', { params: { q: query, ...params } })
+  getSuggestions(q) {
+    return apiClient.get('/contacts/suggestions', { params: { q } })
   },
 }
 

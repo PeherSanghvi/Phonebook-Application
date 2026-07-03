@@ -35,13 +35,4 @@ def validate_email_format(email: str) -> None:
         validate_email(email, check_deliverability=False)
     except EmailNotValidError as exc:
         raise ValueError(f"Invalid email format: {str(exc)}") from exc
-
-
-def normalize_phone_number(phone: str) -> str:
-    try:
-        parsed = phonenumbers.parse(phone, None)
-        if not phonenumbers.is_valid_number(parsed):
-            raise ValueError(f"Invalid phone number: {phone}")
-        return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
-    except phonenumbers.NumberParseException as exc:
-        raise ValueError(f"Could not parse phone number: {str(exc)}") from exc
+

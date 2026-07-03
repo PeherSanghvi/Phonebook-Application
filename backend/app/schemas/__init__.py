@@ -4,8 +4,9 @@ from app.schemas.contact import (
     ContactUpdate,
     ContactInDB,
     ContactResponse,
-    ContactListResponse,
+    PaginatedContactResponse,
     ContactSearchParams,
+    SuggestionsResponse,
 )
 
 __all__ = [
@@ -14,6 +15,7 @@ __all__ = [
     "ContactUpdate",
     "ContactInDB",
     "ContactResponse",
-    "ContactListResponse",
+    "PaginatedContactResponse",
     "ContactSearchParams",
+    "SuggestionsResponse",
 ]

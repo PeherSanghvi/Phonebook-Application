@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -112,17 +112,44 @@ class ContactResponse(BaseModel):
     data: Optional[ContactInDB] = Field(default=None)
 
 
-class ContactListResponse(BaseModel):
-    success: bool = Field(default=True)
-    message: str = Field(default="Contacts retrieved successfully")
-    data: list[ContactInDB] = Field(default_factory=list)
-    total: int = Field(default=0)
-    page: int = Field(default=1)
-    per_page: int = Field(default=10)
-    total_pages: int = Field(default=0)
+class PaginatedContactResponse(BaseModel):
+    """Paginated response for GET /api/v1/contacts."""
+    items: List[ContactInDB] = Field(default_factory=list, description="List of contacts on the current page")
+    page: int = Field(default=1, description="Current page number")
+    limit: int = Field(default=10, description="Number of items per page")
+    total: int = Field(default=0, description="Total number of matching contacts")
+    total_pages: int = Field(default=0, description="Total number of pages")
 
 
 class ContactSearchParams(BaseModel):
+    """Query parameters for listing/searching contacts."""
+    # Accept both 'q' (legacy) and 'search' (new)
     q: Optional[str] = Field(default=None, max_length=255)
+    search: Optional[str] = Field(default=None, max_length=255)
     page: int = Field(default=1, ge=1)
+    # Accept both 'per_page' (legacy) and 'limit' (new)
     per_page: int = Field(default=10, ge=1, le=100)
+    limit: Optional[int] = Field(default=None, ge=1, le=100)
+
+    @property
+    def effective_search(self) -> Optional[str]:
+        """Return the search term, preferring 'search' over legacy 'q'."""
+        return self.search if self.search is not None else self.q
+
+    @property
+    def effective_limit(self) -> int:
+        """Return the page size, preferring 'limit' over legacy 'per_page'."""
+        return self.limit if self.limit is not None else self.per_page
+
+
+class SuggestionsResponse(BaseModel):
+    """Response for GET /api/v1/contacts/suggestions."""
+
+    suggestions: List[str] = Field(
+        default_factory=list,
+        description="Distinct contact names matching the query, up to 10 results",
+    )
+    count: int = Field(
+        default=0,
+        description="Number of suggestions returned",
+    )

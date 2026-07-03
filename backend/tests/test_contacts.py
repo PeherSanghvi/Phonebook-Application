@@ -87,8 +87,7 @@ class TestListContacts:
         response = await client.get("/api/v1/contacts")
         assert response.status_code == 200
         data = response.json()
-        assert data["success"] is True
-        assert data["data"] == []
+        assert data["items"] == []
         assert data["total"] == 0
         assert data["page"] == 1
 
@@ -98,9 +97,9 @@ class TestListContacts:
         response = await client.get("/api/v1/contacts")
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) == 1
+        assert len(data["items"]) == 1
         assert data["total"] == 1
-        assert data["data"][0]["name"] == sample_contact_data["name"]
+        assert data["items"][0]["name"] == sample_contact_data["name"]
 
     @pytest.mark.asyncio
     async def test_list_contacts_pagination(self, client: AsyncClient):
@@ -113,10 +112,10 @@ class TestListContacts:
                 },
             )
 
-        response = await client.get("/api/v1/contacts?page=1&per_page=2")
+        response = await client.get("/api/v1/contacts?page=1&limit=2")
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) == 2
+        assert len(data["items"]) == 2
         assert data["total"] == 3
         assert data["total_pages"] == 2
 
@@ -126,11 +125,11 @@ class TestListContacts:
     ):
         await client.post("/api/v1/contacts", json=sample_contact_data)
         await client.post("/api/v1/contacts", json=sample_contact_data_2)
-        response = await client.get("/api/v1/contacts?q=Test")
+        response = await client.get("/api/v1/contacts?search=Test")
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) == 1
-        assert data["data"][0]["name"] == sample_contact_data["name"]
+        assert len(data["items"]) == 1
+        assert data["items"][0]["name"] == sample_contact_data["name"]
         assert data["total"] == 1
 
     @pytest.mark.asyncio
@@ -140,12 +139,12 @@ class TestListContacts:
         await client.post("/api/v1/contacts", json=sample_contact_data)
         await client.post("/api/v1/contacts", json=sample_contact_data_2)
         response = await client.get(
-            f"/api/v1/contacts?q={sample_contact_data['phone_number']}"
+            f"/api/v1/contacts?search={sample_contact_data['phone_number']}"
         )
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) == 1
-        assert data["data"][0]["phone_number"] == sample_contact_data["phone_number"]
+        assert len(data["items"]) == 1
+        assert data["items"][0]["phone_number"] == sample_contact_data["phone_number"]
         assert data["total"] == 1
 
     @pytest.mark.asyncio
@@ -153,10 +152,10 @@ class TestListContacts:
         self, client: AsyncClient, sample_contact_data
     ):
         await client.post("/api/v1/contacts", json=sample_contact_data)
-        response = await client.get("/api/v1/contacts?q=nonexistent")
+        response = await client.get("/api/v1/contacts?search=nonexistent")
         assert response.status_code == 200
         data = response.json()
-        assert data["data"] == []
+        assert data["items"] == []
         assert data["total"] == 0
 
     @pytest.mark.asyncio
@@ -172,6 +171,18 @@ class TestListContacts:
     @pytest.mark.asyncio
     async def test_list_contacts_per_page_too_large(self, client: AsyncClient):
         response = await client.get("/api/v1/contacts?per_page=101")
+        assert response.status_code == 422
+
+    # ---- new param validation ----
+
+    @pytest.mark.asyncio
+    async def test_list_contacts_invalid_limit(self, client: AsyncClient):
+        response = await client.get("/api/v1/contacts?limit=0")
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_list_contacts_limit_too_large(self, client: AsyncClient):
+        response = await client.get("/api/v1/contacts?limit=101")
         assert response.status_code == 422
 
 
@@ -441,7 +452,7 @@ class TestEdgeCases:
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 10
-        assert len(data["data"]) == 10
+        assert len(data["items"]) == 10
 
     @pytest.mark.asyncio
     async def test_update_same_phone_same_contact(self, client: AsyncClient, sample_contact_data):
@@ -464,12 +475,12 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_search_case_insensitive(self, client: AsyncClient, sample_contact_data):
         await client.post("/api/v1/contacts", json=sample_contact_data)
-        response = await client.get("/api/v1/contacts?q=test")
+        response = await client.get("/api/v1/contacts?search=test")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
 
-        response = await client.get("/api/v1/contacts?q=TEST")
+        response = await client.get("/api/v1/contacts?search=TEST")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
@@ -485,10 +496,10 @@ class TestEdgeCases:
                 },
             )
 
-        response = await client.get("/api/v1/contacts?page=2&per_page=2")
+        response = await client.get("/api/v1/contacts?page=2&limit=2")
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) == 2
+        assert len(data["items"]) == 2
         assert data["page"] == 2
         assert data["total"] == 5
 
@@ -503,9 +514,283 @@ class TestEdgeCases:
                 },
             )
 
-        response = await client.get("/api/v1/contacts?page=3&per_page=2")
+        response = await client.get("/api/v1/contacts?page=3&limit=2")
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) == 1
+        assert len(data["items"]) == 1
         assert data["page"] == 3
         assert data["total_pages"] == 3
+
+
+class TestPaginationParams:
+    """Tests for new search/limit query parameters and combined search+pagination."""
+
+    @pytest.mark.asyncio
+    async def test_new_search_param(self, client: AsyncClient, sample_contact_data, sample_contact_data_2):
+        """'search' param filters contacts by name or phone."""
+        await client.post("/api/v1/contacts", json=sample_contact_data)
+        await client.post("/api/v1/contacts", json=sample_contact_data_2)
+
+        response = await client.get("/api/v1/contacts?search=Test")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["items"][0]["name"] == sample_contact_data["name"]
+
+    @pytest.mark.asyncio
+    async def test_new_limit_param(self, client: AsyncClient):
+        """'limit' param controls page size."""
+        for i in range(5):
+            await client.post(
+                "/api/v1/contacts",
+                json={"name": f"Limit User {i}", "phone_number": f"+141555531{i:02d}"},
+            )
+
+        response = await client.get("/api/v1/contacts?limit=3")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 3
+        assert data["limit"] == 3
+        assert data["total"] == 5
+        assert data["total_pages"] == 2
+
+    @pytest.mark.asyncio
+    async def test_search_and_limit_combined(self, client: AsyncClient):
+        """search + limit + page all work together correctly."""
+        for i in range(6):
+            await client.post(
+                "/api/v1/contacts",
+                json={"name": f"Alpha User {i}", "phone_number": f"+141555532{i:02d}"},
+            )
+        # Create contacts that should NOT appear in search results
+        for i in range(3):
+            await client.post(
+                "/api/v1/contacts",
+                json={"name": f"Beta User {i}", "phone_number": f"+141555533{i:02d}"},
+            )
+
+        # First page: 2 results out of 6 matching "Alpha"
+        response = await client.get("/api/v1/contacts?search=Alpha&limit=2&page=1")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 6
+        assert data["total_pages"] == 3
+        assert len(data["items"]) == 2
+        assert data["page"] == 1
+        assert data["limit"] == 2
+        # All returned items should match the search term
+        for item in data["items"]:
+            assert "Alpha" in item["name"]
+
+    @pytest.mark.asyncio
+    async def test_response_shape_has_required_fields(self, client: AsyncClient):
+        """Ensure the response always contains items, page, limit, total, total_pages."""
+        response = await client.get("/api/v1/contacts")
+        assert response.status_code == 200
+        data = response.json()
+        for field in ("items", "page", "limit", "total", "total_pages"):
+            assert field in data, f"Missing field: {field}"
+
+    @pytest.mark.asyncio
+    async def test_legacy_q_param_still_works(self, client: AsyncClient, sample_contact_data, sample_contact_data_2):
+        """Legacy 'q' query param must still filter results (backwards compat)."""
+        await client.post("/api/v1/contacts", json=sample_contact_data)
+        await client.post("/api/v1/contacts", json=sample_contact_data_2)
+
+        response = await client.get("/api/v1/contacts?q=Test")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["items"][0]["name"] == sample_contact_data["name"]
+
+    @pytest.mark.asyncio
+    async def test_legacy_per_page_param_still_works(self, client: AsyncClient):
+        """Legacy 'per_page' query param must still control page size (backwards compat)."""
+        for i in range(5):
+            await client.post(
+                "/api/v1/contacts",
+                json={"name": f"Compat User {i}", "phone_number": f"+141555534{i:02d}"},
+            )
+
+        response = await client.get("/api/v1/contacts?per_page=2")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 2
+        assert data["total"] == 5
+
+    @pytest.mark.asyncio
+    async def test_search_takes_priority_over_q(self, client: AsyncClient, sample_contact_data, sample_contact_data_2):
+        """When both 'search' and 'q' are provided, 'search' takes priority."""
+        await client.post("/api/v1/contacts", json=sample_contact_data)
+        await client.post("/api/v1/contacts", json=sample_contact_data_2)
+
+        # 'search=Jane' should win over 'q=Test'
+        response = await client.get("/api/v1/contacts?search=Jane&q=Test")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["items"][0]["name"] == sample_contact_data_2["name"]
+
+    @pytest.mark.asyncio
+    async def test_limit_takes_priority_over_per_page(self, client: AsyncClient):
+        """When both 'limit' and 'per_page' are provided, 'limit' takes priority."""
+        for i in range(5):
+            await client.post(
+                "/api/v1/contacts",
+                json={"name": f"Priority User {i}", "phone_number": f"+141555535{i:02d}"},
+            )
+
+        # limit=1 should win over per_page=5
+        response = await client.get("/api/v1/contacts?limit=1&per_page=5")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 1
+        assert data["limit"] == 1
+        assert data["total_pages"] == 5
+
+    @pytest.mark.asyncio
+    async def test_empty_search_returns_all(self, client: AsyncClient, sample_contact_data):
+        """An empty search string should return all contacts (not filter)."""
+        await client.post("/api/v1/contacts", json=sample_contact_data)
+        response = await client.get("/api/v1/contacts?search=")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+
+
+class TestSuggestions:
+    """Tests for GET /api/v1/contacts/suggestions."""
+
+    BASE = "/api/v1/contacts/suggestions"
+
+    # ── Helpers ──────────────────────────────────────────────────────────────
+
+    async def _create(self, client, name: str, phone: str) -> None:
+        resp = await client.post("/api/v1/contacts", json={"name": name, "phone_number": phone})
+        assert resp.status_code == 201
+
+    # ── Tests ─────────────────────────────────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_suggestions_response_shape(self, client: AsyncClient):
+        """Response always contains 'suggestions' (list) and 'count' (int)."""
+        response = await client.get(f"{self.BASE}?q=anything")
+        assert response.status_code == 200
+        data = response.json()
+        assert "suggestions" in data
+        assert "count" in data
+        assert isinstance(data["suggestions"], list)
+        assert isinstance(data["count"], int)
+
+    @pytest.mark.asyncio
+    async def test_suggestions_basic_match(self, client: AsyncClient):
+        """Returns names that contain the query substring."""
+        await self._create(client, "Alice Wonderland", "+14155550001")
+        await self._create(client, "Alice Cooper", "+14155550002")
+        await self._create(client, "Bob Marley", "+14155550003")
+
+        response = await client.get(f"{self.BASE}?q=Alice")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["count"] == 2
+        assert set(data["suggestions"]) == {"Alice Wonderland", "Alice Cooper"}
+
+    @pytest.mark.asyncio
+    async def test_suggestions_case_insensitive(self, client: AsyncClient):
+        """Matching is case-insensitive."""
+        await self._create(client, "Charlie Brown", "+14155550004")
+
+        for query in ("charlie", "CHARLIE", "ChArLiE"):
+            response = await client.get(f"{self.BASE}?q={query}")
+            assert response.status_code == 200
+            data = response.json()
+            assert "Charlie Brown" in data["suggestions"], f"Failed for query={query!r}"
+
+    @pytest.mark.asyncio
+    async def test_suggestions_max_10(self, client: AsyncClient):
+        """Never returns more than 10 suggestions."""
+        for i in range(15):
+            await self._create(client, f"David Clone {i}", f"+1415555{i:04d}")
+
+        response = await client.get(f"{self.BASE}?q=David")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["suggestions"]) <= 10
+        assert data["count"] <= 10
+
+    @pytest.mark.asyncio
+    async def test_suggestions_no_duplicates(self, client: AsyncClient):
+        """Duplicate names are deduplicated — each unique name appears once."""
+        # Two contacts share the exact same name (different phones)
+        await self._create(client, "Duplicate Name", "+14155550010")
+        await self._create(client, "Duplicate Name", "+14155550011")
+
+        response = await client.get(f"{self.BASE}?q=Duplicate")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["suggestions"].count("Duplicate Name") == 1
+        assert data["count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_suggestions_empty_query_returns_empty(self, client: AsyncClient):
+        """An empty q= returns an empty suggestions list (not an error)."""
+        await self._create(client, "Eve Smith", "+14155550012")
+
+        response = await client.get(f"{self.BASE}?q=")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["suggestions"] == []
+        assert data["count"] == 0
+
+    @pytest.mark.asyncio
+    async def test_suggestions_whitespace_query_returns_empty(self, client: AsyncClient):
+        """A whitespace-only query is treated as blank and returns no suggestions."""
+        await self._create(client, "Frank Castle", "+14155550013")
+
+        response = await client.get(f"{self.BASE}?q=   ")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["suggestions"] == []
+        assert data["count"] == 0
+
+    @pytest.mark.asyncio
+    async def test_suggestions_no_match(self, client: AsyncClient):
+        """Returns empty list when no name matches."""
+        await self._create(client, "Grace Hopper", "+14155550014")
+
+        response = await client.get(f"{self.BASE}?q=zzznomatch")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["suggestions"] == []
+        assert data["count"] == 0
+
+    @pytest.mark.asyncio
+    async def test_suggestions_partial_match(self, client: AsyncClient):
+        """Matches on any substring within the name, not just prefix."""
+        await self._create(client, "Hank Pym", "+14155550015")
+
+        response = await client.get(f"{self.BASE}?q=Py")  # matches middle of "Pym"
+        assert response.status_code == 200
+        data = response.json()
+        assert "Hank Pym" in data["suggestions"]
+
+    @pytest.mark.asyncio
+    async def test_suggestions_sorted_alphabetically(self, client: AsyncClient):
+        """Suggestions are returned in ascending alphabetical order."""
+        await self._create(client, "Zebra Man", "+14155550016")
+        await self._create(client, "Alpha Man", "+14155550017")
+        await self._create(client, "Mango Man", "+14155550018")
+
+        response = await client.get(f"{self.BASE}?q=Man")
+        assert response.status_code == 200
+        names = response.json()["suggestions"]
+        assert names == sorted(names)
+
+    @pytest.mark.asyncio
+    async def test_suggestions_does_not_conflict_with_contact_by_id(self, client: AsyncClient):
+        """Ensure the /suggestions path is not captured by /{contact_id}."""
+        # If routing were wrong, this would return a 422 (invalid int) or 404
+        response = await client.get(f"{self.BASE}?q=test")
+        assert response.status_code == 200  # must be a valid suggestions response
+        assert "suggestions" in response.json()
+

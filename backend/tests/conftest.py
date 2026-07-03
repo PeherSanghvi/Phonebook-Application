@@ -3,6 +3,7 @@ from typing import AsyncGenerator
 
 import pytest
 import pytest_asyncio
+import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -22,6 +23,10 @@ async def test_engine():
     )
 
     async with engine.begin() as conn:
+        # pg_trgm is required for the GIN trigram indexes added in the
+        # performance migration.  Enable it in the test DB before create_all
+        # so both production and test schemas stay in sync.
+        await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
         await conn.run_sync(Base.metadata.create_all)
 
     yield engine

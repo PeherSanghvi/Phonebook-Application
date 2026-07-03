@@ -1,5 +1,6 @@
 <template>
   <div>
+    <!-- Header ──────────────────────────────────────────────────────────── -->
     <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
         <h1 class="text-2xl font-bold text-gray-900">
@@ -18,67 +19,80 @@
       </router-link>
     </div>
 
+    <!-- Search bar ──────────────────────────────────────────────────────── -->
     <div class="mb-6">
       <SearchBar
-        v-model="searchQuery"
-        placeholder="Search by name or phone number..."
+        v-model="localSearch"
+        placeholder="Search by name or phone number…"
       />
     </div>
 
+    <!-- Error banner ────────────────────────────────────────────────────── -->
     <div
-      v-if="contactStore.error && !contactStore.isLoading"
+      v-if="store.error && !store.isLoading"
       class="mb-6 rounded-md bg-red-50 p-4 border border-red-200"
       role="alert"
     >
       <p class="text-sm text-red-700">
-        {{ contactStore.error }}
+        {{ store.error }}
       </p>
       <button
         type="button"
         class="mt-2 text-sm font-medium text-red-700 hover:text-red-800 underline"
-        @click="retryFetch"
+        @click="store.fetchContacts()"
       >
         Try again
       </button>
     </div>
 
-    <LoadingSpinner v-if="contactStore.isLoading && !contacts.length" />
+    <!-- Loading skeleton (first load) ───────────────────────────────────── -->
+    <LoadingSpinner v-if="store.isLoading && !store.hasContacts" />
 
+    <!-- Contact grid + pagination ───────────────────────────────────────── -->
     <div
-      v-else-if="contacts.length"
-      class="space-y-4"
+      v-else-if="store.hasContacts"
+      class="space-y-0"
     >
-      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <ContactCard
-          v-for="contact in contacts"
-          :key="contact.id"
-          :contact="contact"
-          @delete="confirmDelete"
-        />
+      <!-- Subtle overlay while page-changing ────────────────────────────── -->
+      <div
+        class="relative"
+        :class="{ 'opacity-60 pointer-events-none': store.isLoading }"
+        style="transition: opacity 150ms ease"
+      >
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mb-2">
+          <ContactCard
+            v-for="contact in store.contacts"
+            :key="contact.id"
+            :contact="contact"
+            @delete="confirmDelete"
+          />
+        </div>
       </div>
 
+      <!-- Pagination ───────────────────────────────────────────────────── -->
       <Pagination
-        v-if="totalPages > 1"
-        :current-page="currentPage"
-        :total-pages="totalPages"
-        :total="total"
-        :per-page="perPage"
-        @change-page="changePage"
+        :current-page="store.currentPage"
+        :total-pages="store.totalPages"
+        :total="store.total"
+        :per-page="store.perPage"
+        @change-page="onChangePage"
       />
     </div>
 
+    <!-- Empty – no search results ─────────────────────────────────────── -->
     <EmptyState
-      v-else-if="!contactStore.isLoading && searchQuery"
+      v-else-if="!store.isLoading && localSearch"
       title="No contacts found"
-      :description="`No contacts match your search for '${searchQuery}'. Try a different search term.`"
+      :description="`No contacts match '${localSearch}'. Try a different search term.`"
     >
       <template #icon>
         <MagnifyingGlassIcon class="h-24 w-24" />
       </template>
     </EmptyState>
 
+    <!-- Empty – phonebook is empty ─────────────────────────────────────── -->
     <EmptyState
-      v-else-if="!contactStore.isLoading && !contactStore.error"
+      v-else-if="!store.isLoading && !store.error"
       title="No contacts yet"
       description="Get started by adding your first contact to the phonebook."
     >
@@ -93,6 +107,7 @@
       </template>
     </EmptyState>
 
+    <!-- Delete confirm modal ────────────────────────────────────────────── -->
     <ConfirmModal
       :is-open="showDeleteModal"
       title="Delete Contact"
@@ -106,7 +121,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { PlusIcon, MagnifyingGlassIcon } from '@heroicons/vue/24/outline'
 import { useContactStore } from '@/stores/contact'
 import { useToastStore } from '@/stores/toast'
@@ -118,61 +133,54 @@ import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 
-const contactStore = useContactStore()
+const store = useContactStore()
 const toastStore = useToastStore()
 
-const searchQuery = ref('')
-const currentPage = ref(1)
-const perPage = ref(10)
+// ── Local UI state ────────────────────────────────────────────────────────
+const localSearch = ref(store.searchQuery)  // mirrors store.searchQuery
 const showDeleteModal = ref(false)
 const contactToDelete = ref(null)
 const isDeleting = ref(false)
 
-const contacts = computed(() => contactStore.contacts)
-const total = computed(() => contactStore.total)
-const totalPages = computed(() => contactStore.totalPages)
+// ── Debounced search ──────────────────────────────────────────────────────
+let searchTimer = null
 
-let searchTimeout = null
-
-watch(searchQuery, () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    currentPage.value = 1
-    fetchContacts()
+watch(localSearch, (query) => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(async () => {
+    store.setSearch(query)
+    try {
+      await store.fetchContacts()
+    } catch {
+      toastStore.error('Error', store.error || 'Failed to search contacts.')
+    }
   }, 300)
 })
 
-watch(currentPage, () => {
-  fetchContacts()
-})
-
-onMounted(() => {
-  fetchContacts()
-})
-
-async function fetchContacts() {
-  contactStore.clearError()
+// ── Fetch on mount ────────────────────────────────────────────────────────
+onMounted(async () => {
+  store.clearError()
   try {
-    await contactStore.fetchContacts({
-      q: searchQuery.value || undefined,
-      page: currentPage.value,
-      per_page: perPage.value,
-    })
+    await store.fetchContacts()
   } catch {
-    toastStore.error('Error', contactStore.error || 'Failed to load contacts.')
+    toastStore.error('Error', store.error || 'Failed to load contacts.')
+  }
+})
+
+// ── Page navigation ───────────────────────────────────────────────────────
+async function onChangePage(page) {
+  store.goToPage(page)
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+  try {
+    await store.fetchContacts()
+  } catch {
+    toastStore.error('Error', store.error || 'Failed to load page.')
   }
 }
 
-function retryFetch() {
-  fetchContacts()
-}
-
-function changePage(page) {
-  currentPage.value = page
-}
-
+// ── Delete flow ───────────────────────────────────────────────────────────
 function confirmDelete(contactId) {
-  contactToDelete.value = contacts.value.find(c => c.id === contactId)
+  contactToDelete.value = store.contacts.find(c => c.id === contactId)
   showDeleteModal.value = true
 }
 
@@ -181,16 +189,10 @@ async function handleDelete() {
 
   isDeleting.value = true
   try {
-    await contactStore.deleteContact(contactToDelete.value.id)
+    await store.deleteContact(contactToDelete.value.id)
     toastStore.success('Contact deleted', `${contactToDelete.value.name} has been removed.`)
     showDeleteModal.value = false
     contactToDelete.value = null
-
-    if (contacts.value.length === 0 && currentPage.value > 1) {
-      currentPage.value--
-    } else {
-      fetchContacts()
-    }
   } catch {
     toastStore.error('Error', 'Failed to delete contact. Please try again.')
   } finally {

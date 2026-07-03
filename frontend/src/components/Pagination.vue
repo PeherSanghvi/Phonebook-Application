@@ -1,72 +1,75 @@
 <template>
-  <div class="flex items-center justify-between border-t border-gray-200 bg-white px-4 py-3 sm:px-6">
-    <div class="flex flex-1 justify-between sm:hidden">
+  <div class="pagination-wrapper">
+    <!-- Summary row ─────────────────────────────────────────────────────── -->
+    <p class="pagination-summary">
+      <template v-if="total === 0">
+        No contacts found
+      </template>
+      <template v-else>
+        Showing
+        <span class="font-semibold text-gray-900">{{ startItem }}</span>
+        –
+        <span class="font-semibold text-gray-900">{{ endItem }}</span>
+        of
+        <span class="font-semibold text-gray-900">{{ total.toLocaleString() }}</span>
+        {{ total === 1 ? 'contact' : 'contacts' }}
+      </template>
+    </p>
+
+    <!-- Controls row ────────────────────────────────────────────────────── -->
+    <nav
+      class="pagination-nav"
+      aria-label="Pagination"
+    >
+      <!-- Previous -------------------------------------------------------- -->
       <button
+        class="page-btn page-btn--arrow"
+        :class="{ 'page-btn--disabled': currentPage <= 1 }"
         :disabled="currentPage <= 1"
-        class="btn-secondary"
-        :class="{ 'opacity-50 cursor-not-allowed': currentPage <= 1 }"
-        @click="$emit('change-page', currentPage - 1)"
+        aria-label="Go to previous page"
+        @click="emit('change-page', currentPage - 1)"
       >
-        Previous
+        <ChevronLeftIcon class="h-4 w-4" />
+        <span class="hidden sm:inline ml-1">Prev</span>
       </button>
-      <button
-        :disabled="currentPage >= totalPages"
-        class="btn-secondary"
-        :class="{ 'opacity-50 cursor-not-allowed': currentPage >= totalPages }"
-        @click="$emit('change-page', currentPage + 1)"
+
+      <!-- Page numbers ----------------------------------------------------- -->
+      <template
+        v-for="(item, idx) in pageItems"
+        :key="idx"
       >
-        Next
-      </button>
-    </div>
-    <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-      <div>
-        <p class="text-sm text-gray-700">
-          Showing <span class="font-medium">{{ startItem }}</span> to <span class="font-medium">{{ endItem }}</span> of <span class="font-medium">{{ total }}</span> results
-        </p>
-      </div>
-      <div>
-        <nav
-          class="isolate inline-flex -space-x-px rounded-md shadow-sm"
-          aria-label="Pagination"
+        <!-- Ellipsis -->
+        <span
+          v-if="item === '…'"
+          class="page-btn page-btn--ellipsis"
+          aria-hidden="true"
+        >…</span>
+
+        <!-- Number -->
+        <button
+          v-else
+          class="page-btn"
+          :class="{ 'page-btn--active': item === currentPage }"
+          :aria-current="item === currentPage ? 'page' : undefined"
+          :aria-label="`Page ${item}`"
+          @click="emit('change-page', item)"
         >
-          <button
-            :disabled="currentPage <= 1"
-            class="relative inline-flex items-center rounded-l-md px-2 py-2 text-gray-400 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 focus:z-20 focus:outline-offset-0 disabled:opacity-50 disabled:cursor-not-allowed"
-            @click="$emit('change-page', currentPage - 1)"
-          >
-            <span class="sr-only">Previous</span>
-            <ChevronLeftIcon
-              class="h-5 w-5"
-              aria-hidden="true"
-            />
-          </button>
-          <button
-            v-for="page in visiblePages"
-            :key="page"
-            :class="[
-              page === currentPage
-                ? 'z-10 bg-indigo-600 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600'
-                : 'text-gray-900 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 focus:outline-offset-0',
-              'relative inline-flex items-center px-4 py-2 text-sm font-semibold',
-            ]"
-            @click="$emit('change-page', page)"
-          >
-            {{ page }}
-          </button>
-          <button
-            :disabled="currentPage >= totalPages"
-            class="relative inline-flex items-center rounded-r-md px-2 py-2 text-gray-400 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 focus:z-20 focus:outline-offset-0 disabled:opacity-50 disabled:cursor-not-allowed"
-            @click="$emit('change-page', currentPage + 1)"
-          >
-            <span class="sr-only">Next</span>
-            <ChevronRightIcon
-              class="h-5 w-5"
-              aria-hidden="true"
-            />
-          </button>
-        </nav>
-      </div>
-    </div>
+          {{ item }}
+        </button>
+      </template>
+
+      <!-- Next ------------------------------------------------------------- -->
+      <button
+        class="page-btn page-btn--arrow"
+        :class="{ 'page-btn--disabled': currentPage >= totalPages }"
+        :disabled="currentPage >= totalPages"
+        aria-label="Go to next page"
+        @click="emit('change-page', currentPage + 1)"
+      >
+        <span class="hidden sm:inline mr-1">Next</span>
+        <ChevronRightIcon class="h-4 w-4" />
+      </button>
+    </nav>
   </div>
 </template>
 
@@ -93,30 +96,109 @@ const props = defineProps({
   },
 })
 
-defineEmits(['change-page'])
+const emit = defineEmits(['change-page'])
+
+// ── Derived display values ─────────────────────────────────────────────────
 
 const startItem = computed(() => {
   if (props.total === 0) return 0
   return (props.currentPage - 1) * props.perPage + 1
 })
 
-const endItem = computed(() => {
-  return Math.min(props.currentPage * props.perPage, props.total)
-})
+const endItem = computed(() =>
+  Math.min(props.currentPage * props.perPage, props.total),
+)
 
-const visiblePages = computed(() => {
-  const pages = []
-  const maxVisible = 5
-  let start = Math.max(1, props.currentPage - Math.floor(maxVisible / 2))
-  let end = Math.min(props.totalPages, start + maxVisible - 1)
+/**
+ * Build the array of page items to render.
+ * Items are either numbers or the string '…' (ellipsis sentinel).
+ *
+ * Strategy (7-slot window):
+ *   1  …  [n-1]  [n]  [n+1]  …  last
+ * Always show first & last; show up to 3 pages around currentPage.
+ */
+const pageItems = computed(() => {
+  const total = props.totalPages
+  if (total <= 1) return []
 
-  if (end - start + 1 < maxVisible) {
-    start = Math.max(1, end - maxVisible + 1)
+  const current = props.currentPage
+  const SIBLINGS = 1 // pages shown on each side of current
+  const items = []
+
+  // Small total — just show all pages
+  if (total <= 7) {
+    for (let i = 1; i <= total; i++) items.push(i)
+    return items
   }
 
-  for (let i = start; i <= end; i++) {
-    pages.push(i)
-  }
-  return pages
+  const leftSibling = Math.max(current - SIBLINGS, 2)
+  const rightSibling = Math.min(current + SIBLINGS, total - 1)
+
+  const showLeftDots = leftSibling > 2
+  const showRightDots = rightSibling < total - 1
+
+  items.push(1)
+
+  if (showLeftDots) items.push('…')
+
+  for (let i = leftSibling; i <= rightSibling; i++) items.push(i)
+
+  if (showRightDots) items.push('…')
+
+  items.push(total)
+
+  return items
 })
 </script>
+
+<style scoped>
+/* ── Wrapper ────────────────────────────────────────────────────────────── */
+.pagination-wrapper {
+  @apply flex flex-col items-center gap-3 border-t border-gray-200 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6;
+}
+
+/* ── Summary text ────────────────────────────────────────────────────────── */
+.pagination-summary {
+  @apply text-sm text-gray-600 text-center sm:text-left shrink-0;
+}
+
+/* ── Nav container ───────────────────────────────────────────────────────── */
+.pagination-nav {
+  @apply flex items-center gap-1;
+}
+
+/* ── Base page button ────────────────────────────────────────────────────── */
+.page-btn {
+  @apply relative inline-flex items-center justify-center min-w-[2.25rem] h-9 px-2
+         rounded-md text-sm font-medium
+         text-gray-700 bg-white
+         ring-1 ring-inset ring-gray-300
+         hover:bg-indigo-50 hover:text-indigo-600 hover:ring-indigo-300
+         focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1
+         transition-all duration-150 select-none;
+}
+
+/* ── Active (current) page ───────────────────────────────────────────────── */
+.page-btn--active {
+  @apply bg-indigo-600 text-white ring-indigo-600
+         hover:bg-indigo-700 hover:text-white hover:ring-indigo-700;
+}
+
+/* ── Arrow (Prev / Next) ─────────────────────────────────────────────────── */
+.page-btn--arrow {
+  @apply px-3 font-medium;
+}
+
+/* ── Disabled state ──────────────────────────────────────────────────────── */
+.page-btn--disabled,
+.page-btn:disabled {
+  @apply opacity-40 cursor-not-allowed pointer-events-none;
+}
+
+/* ── Ellipsis (non-interactive) ──────────────────────────────────────────── */
+.page-btn--ellipsis {
+  @apply text-gray-400 ring-0 shadow-none cursor-default
+         hover:bg-transparent hover:text-gray-400 hover:ring-0
+         pointer-events-none;
+}
+</style>

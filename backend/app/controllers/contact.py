@@ -4,13 +4,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.schemas.contact import (
     ContactCreate,
-    ContactListResponse,
     ContactResponse,
     ContactSearchParams,
     ContactUpdate,
+    PaginatedContactResponse,
+    SuggestionsResponse,
 )
 from app.services.contact import ContactService
 
+
+def _clean_search_term(term: str | None) -> str | None:
+    """Strip whitespace from a search term and restore a leading '+' that
+    URL encoding may have dropped from bare digit strings.
+
+    Returns ``None`` for blank/whitespace-only inputs.
+    """
+    if term is None:
+        return None
+    term = term.strip()
+    if term.isdigit():
+        term = "+" + term
+    return term or None
 
 class ContactController:
     def __init__(self):
@@ -21,27 +35,50 @@ class ContactController:
 
         @self.router.get(
             "/contacts",
-            response_model=ContactListResponse,
+            response_model=PaginatedContactResponse,
             summary="List all contacts",
+            description=(
+                "Retrieve a paginated list of contacts. "
+                "Supports `search` (or legacy `q`) for filtering by name or phone number, "
+                "and `limit` (or legacy `per_page`) to control page size."
+            ),
         )
         async def list_contacts(
-            q: str | None = Query(default=None, max_length=255),
-            page: int = Query(default=1, ge=1),
-            per_page: int = Query(default=10, ge=1, le=100),
+            # New params (take priority)
+            search: str | None = Query(
+                default=None,
+                max_length=255,
+                description="Filter contacts by name or phone number",
+            ),
+            limit: int | None = Query(
+                default=None,
+                ge=1,
+                le=100,
+                description="Number of contacts per page (default 10)",
+            ),
+            # Legacy params (kept for backwards compatibility)
+            q: str | None = Query(
+                default=None,
+                max_length=255,
+                description="(Legacy) Alias for 'search'",
+                include_in_schema=False,
+            ),
+            per_page: int = Query(
+                default=10,
+                ge=1,
+                le=100,
+                description="(Legacy) Alias for 'limit'",
+                include_in_schema=False,
+            ),
+            page: int = Query(default=1, ge=1, description="Page number (1-based)"),
             db: AsyncSession = Depends(get_db),
-        ) -> ContactListResponse:
-
-            # Clean search query
-            if q:
-                q = q.strip()
-
-                # Fix '+' becoming a space in URL query parameters
-                if q.isdigit():
-                    q = "+" + q
+        ) -> PaginatedContactResponse:
 
             params = ContactSearchParams(
-                q=q,
+                search=_clean_search_term(search),
+                q=_clean_search_term(q),
                 page=page,
+                limit=limit,
                 per_page=per_page,
             )
 
@@ -60,6 +97,27 @@ class ContactController:
         ) -> ContactResponse:
             service = ContactService(db)
             return await service.create_contact(contact_data)
+
+        @self.router.get(
+            "/contacts/suggestions",
+            response_model=SuggestionsResponse,
+            summary="Get contact name suggestions",
+            description=(
+                "Return up to 10 distinct contact names that contain the query string "
+                "(case-insensitive). Designed for autocomplete / typeahead UIs. "
+                "Returns an empty list when `q` is blank."
+            ),
+        )
+        async def get_suggestions(
+            q: str = Query(
+                default="",
+                max_length=255,
+                description="Search term to match against contact names",
+            ),
+            db: AsyncSession = Depends(get_db),
+        ) -> SuggestionsResponse:
+            service = ContactService(db)
+            return await service.get_suggestions(query=q)
 
         @self.router.get(
             "/contacts/{contact_id}",
